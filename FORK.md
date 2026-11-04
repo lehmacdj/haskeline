@@ -121,9 +121,12 @@ the ormolu fix tool off.
   the history only from the first or last line. In Vi command mode the
   cursor goes on the last character of a shorter line. `LineState.hs`
   (`lineUp`, `lineDown`), `Command/History.hs` (`lineUpOr`, `lineDownOr`),
-  `Vi.hs`. In Emacs mode the other motions (Home, End, ctrl-a, ctrl-e)
-  still go to the start or end of the whole line; Vi mode's work on lines
-  (below).
+  `Vi.hs`.
+- In Emacs mode ctrl-a, ctrl-e, Home and End go to the start or end of the
+  cursor's line, ctrl-k kills to the end of the line (at its end, the
+  newline, as in Emacs), and ctrl-u to its start (at its start, the
+  newline before it). `LineState.hs` (`lineStart`, `lineEnd`),
+  `Emacs.hs`.
 - Vi mode works on the lines of a line with newlines as vim does on the
   lines of a file:
   - `0`, `^`, `$`, `h`, `l`, `f`, `F`, `t`, `T`, Home and End (in both

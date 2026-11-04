@@ -126,11 +126,6 @@ exitingCommands =  choiceCmd [
         openLine below cm = let im = insertFromCommandMode cm
                             in insertLines (snd (textLines im) + below) [] im
 
--- | The start and end of the cursor's line (this fork, see FORK.md).
-lineStart, lineEnd :: InsertMode -> InsertMode
-lineStart = withinLine moveToStart
-lineEnd = withinLine moveToEnd
-
 simpleCmdActions :: InputKeyCmd CommandMode CommandMode
 simpleCmdActions = choiceCmd [ 
                     simpleChar '\ESC' +> change id -- helps break out of loops

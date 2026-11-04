@@ -358,6 +358,7 @@ forkTests cwd i = "fork" ~: test
     [ multilineTests cwd (setUTF8 i)
     , multilineHistoryTests (setUTF8 i)
     , viLineTests (withHome cwd "vi" (setUTF8 i))
+    , emacsLineTests (setUTF8 i)
     , editorTests cwd (setUTF8 i)
     , keyboardProtocolTests cwd (setUTF8 i)
     ]
@@ -483,10 +484,45 @@ multilineTests cwd i = "multiline" ~:
   where
     vi = withHome cwd "vi" i
 
--- Vi commands on a line with newlines in it: each test types the text (its
--- lines joined by shift-return), then the keys, each on its own so that an
--- escape isn't read with the key after it, then return, and checks the line
--- read.
+-- Types the text (its lines joined by shift-return), then the keys, each on
+-- its own so that an escape isn't read with the key after it, then return,
+-- and checks the line read.
+lineResult :: Invocation -> [T.Text] -> [B.ByteString] -> T.Text -> Test
+lineResult i ls keys expected = test $ do
+    outputs <- runInvocation i
+        ([B.intercalate shiftReturn (map utf8 ls)] ++ keys ++ ["\n"])
+    let written = B.concat (map fixOutput outputs)
+        wanted = output 0 (utf8 expected)
+    assertBool ("the line read isn't " ++ show expected ++ ": "
+                ++ show written)
+        (wanted `B.isInfixOf` written)
+
+emacsLineTests :: Invocation -> Test
+emacsLineTests i = "emacs on the lines of a line" ~:
+    [ "ctrl-a goes to the start of the line" ~:
+        lineResult i ["abc", "def"] [ctrl 'a', "X"] "abc\nXdef"
+    , "ctrl-e goes to the end of the line" ~:
+        lineResult i ["abc", "def"] [up, ctrl 'a', ctrl 'e', "X"] "abcX\ndef"
+    , "ctrl-k kills to the end of the line" ~:
+        lineResult i ["abc", "def"] [up, ctrl 'a', ctrl 'f', ctrl 'k']
+            "a\ndef"
+    , "ctrl-k at the end of a line kills the newline" ~:
+        lineResult i ["abc", "def"] [up, ctrl 'e', ctrl 'k'] "abcdef"
+    , "ctrl-u kills to the start of the line" ~:
+        lineResult i ["abc", "def"] [ctrl 'b', raw [21]] "abc\nf"
+    , "ctrl-u at the start of a line kills the newline" ~:
+        lineResult i ["abc", "def"] [ctrl 'a', raw [21]] "abcdef"
+    , "ctrl-y puts back what ctrl-k killed" ~:
+        -- (ctrl-y the protocol's way: the raw byte is macOS's delayed
+        -- suspend character)
+        lineResult i ["abc", "def"] [up, ctrl 'a', ctrl 'k', ctrl 'e',
+                                     utf8 "\ESC[121;5u"] "abc\ndef"
+    ]
+  where
+    up = utf8 "\ESC[A"
+    ctrl c = raw [fromIntegral (fromEnum c - fromEnum 'a' + 1)]
+
+-- Vi commands on a line with newlines in it.
 viLineTests :: Invocation -> Test
 viLineTests i = "vi on the lines of a line" ~:
     [ "C changes to the end of the line" ~:
@@ -573,16 +609,7 @@ viLineTests i = "vi on the lines of a line" ~:
         viResult ["a", "b", "c"] ["g", "g", "c", "j", "X"] "X\nc"
     ]
   where
-    viResult :: [T.Text] -> [B.ByteString] -> T.Text -> Test
-    viResult ls keys expected = test $ do
-        outputs <- runInvocation i
-            ([B.intercalate shiftReturn (map utf8 ls), "\ESC"] ++ keys
-             ++ ["\n"])
-        let written = B.concat (map fixOutput outputs)
-            wanted = output 0 (utf8 expected)
-        assertBool ("the line read isn't " ++ show expected ++ ": "
-                    ++ show written)
-            (wanted `B.isInfixOf` written)
+    viResult ls keys = lineResult i ls ("\ESC" : keys)
 
 multilineHistoryTests :: Invocation -> Test
 multilineHistoryTests i = "multiline history" ~:

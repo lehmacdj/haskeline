@@ -54,8 +54,10 @@ simpleActions = choiceCmd
             ] 
             
 controlActions = choiceCmd
-            [ ctrlChar 'a' +> change moveToStart 
-            , ctrlChar 'e' +> change moveToEnd
+            -- in this fork (see FORK.md) these and Home and End go to the
+            -- start or end of the cursor's line
+            [ ctrlChar 'a' +> change lineStart
+            , ctrlChar 'e' +> change lineEnd
             , ctrlChar 'b' +> change goLeft
             , ctrlChar 'f' +> change goRight
             , ctrlChar 'l' +> clearScreenCmd
@@ -74,17 +76,27 @@ controlActions = choiceCmd
             , ctrlChar 'n' +> lineDownOr historyForward
             , metaChar '<' +> historyStart
             , metaChar '>' +> historyEnd
-            , simpleKey Home +> change moveToStart
-            , simpleKey End +> change moveToEnd
+            , simpleKey Home +> change lineStart
+            , simpleKey End +> change lineEnd
             , choiceCmd
                 [ ctrlChar 'w' +> killFromHelper (SimpleMove bigWordLeft)
                 , metaKey (simpleKey Backspace) +> killFromHelper (SimpleMove wordLeft)
                 , metaChar 'd' +> killFromHelper (SimpleMove wordRight)
-                , ctrlChar 'k' +> killFromHelper (SimpleMove moveToEnd)
-                , simpleKey KillLine +> killFromHelper (SimpleMove moveToStart)
+                , ctrlChar 'k' +> killFromHelper (SimpleMove (orNewline lineEnd goRight))
+                , simpleKey KillLine +> killFromHelper (SimpleMove (orNewline lineStart goLeft))
                 ]
             , ctrlChar 'y' +> rotatePaste
             ]
+
+-- | ctrl-k and ctrl-u kill to the end or start of the cursor's line, or
+-- the newline there when the cursor is already at it (this fork, see
+-- FORK.md).
+orNewline :: (InsertMode -> InsertMode) -> (InsertMode -> InsertMode)
+                -> InsertMode -> InsertMode
+orNewline toLineEdge overNewline im
+    | im' == im = overNewline im
+    | otherwise = im'
+  where im' = toLineEdge im
 
 rotatePaste :: InputCmd InsertMode InsertMode
 rotatePaste im = get >>= loop

@@ -39,6 +39,8 @@ module System.Console.Haskeline.LineState(
                     lineDown,
                     -- *** Lines (added in this fork, see FORK.md)
                     withinLine,
+                    lineStart,
+                    lineEnd,
                     stopAtNewline,
                     textLines,
                     atLine,
@@ -266,6 +268,12 @@ withinLine f (IMode xs ys) = IMode (xs' ++ above) (ys' ++ below)
     (current, above) = break isNewlineG xs
     (rest, below) = break isNewlineG ys
     IMode xs' ys' = f (IMode current rest)
+
+-- | The start and end of the cursor's line (added in this fork, see
+-- FORK.md).
+lineStart, lineEnd :: InsertMode -> InsertMode
+lineStart = withinLine moveToStart
+lineEnd = withinLine moveToEnd
 
 -- | A movement that stops at the end of the cursor's line instead of
 -- going on into the next one, unless it starts there; vi's dw and yw

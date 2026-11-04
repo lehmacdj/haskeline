@@ -91,7 +91,7 @@ rotatePaste im = get >>= loop
   where
     loop kr = case peek kr of
                     Nothing -> return im
-                    Just s -> setState (insertGraphemes s im)
+                    Just s -> setState (insertGraphemes (killedText s) im)
                             >>= try (metaChar 'y' +> \_ -> loop (rotate kr))
 
 

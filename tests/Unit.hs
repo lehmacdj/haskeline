@@ -357,6 +357,7 @@ forkTests :: FilePath -> Invocation -> Test
 forkTests cwd i = "fork" ~: test
     [ multilineTests cwd (setUTF8 i)
     , multilineHistoryTests (setUTF8 i)
+    , viLineTests (withHome cwd "vi" (setUTF8 i))
     , editorTests cwd (setUTF8 i)
     , keyboardProtocolTests cwd (setUTF8 i)
     ]
@@ -481,6 +482,107 @@ multilineTests cwd i = "multiline" ~:
     ]
   where
     vi = withHome cwd "vi" i
+
+-- Vi commands on a line with newlines in it: each test types the text (its
+-- lines joined by shift-return), then the keys, each on its own so that an
+-- escape isn't read with the key after it, then return, and checks the line
+-- read.
+viLineTests :: Invocation -> Test
+viLineTests i = "vi on the lines of a line" ~:
+    [ "C changes to the end of the line" ~:
+        viResult ["abc", "def"] ["k", "0", "l", "C", "X"] "aX\ndef"
+    , "D deletes to the end of the line" ~:
+        viResult ["abc", "def"] ["k", "0", "l", "D"] "a\ndef"
+    , "$ goes to the end of the line" ~:
+        viResult ["abc", "def"] ["k", "0", "$", "i", "X"] "abXc\ndef"
+    , "0 goes to the start of the line" ~:
+        viResult ["abc", "def"] ["0", "i", "X"] "abc\nXdef"
+    , "^ goes to the line's first non-blank" ~:
+        viResult ["abc", "  def"] ["^", "i", "X"] "abc\n  Xdef"
+    , "A appends at the end of the line" ~:
+        viResult ["abc", "def"] ["k", "0", "A", "X"] "abcX\ndef"
+    , "I inserts at the start of the line" ~:
+        viResult ["abc", "def"] ["I", "X"] "abc\nXdef"
+    , "x stops at the end of the line" ~:
+        viResult ["abc", "def"] ["k", "$", "x", "x", "x", "x"] "\ndef"
+    , "a count of x stops at the end of the line" ~:
+        viResult ["abc", "def"] ["k", "0", "l", "5", "x"] "a\ndef"
+    , "X stops at the start of the line" ~:
+        viResult ["abc", "def"] ["5", "X"] "abc\nf"
+    , "h stops at the start of the line" ~:
+        viResult ["abc", "def"] ["0", "h", "i", "X"] "abc\nXdef"
+    , "l stops at the end of the line" ~:
+        viResult ["abc", "def"] ["k", "$", "l", "a", "X"] "abcX\ndef"
+    , "f looks on the line only" ~:
+        viResult ["ab", "cd"] ["k", "0", "f", "c", "i", "X"] "Xab\ncd"
+    , "dw at the end of the line keeps the newline" ~:
+        viResult ["ab cd", "ef"] ["k", "0", "w", "d", "w"] "ab \nef"
+    , "escape at the start of a line stays there" ~:
+        viResult ["ab", "cd"] ["0", "i", "\ESC", "i", "X"] "ab\nXcd"
+    , "escape on an empty last line stays there" ~:
+        viResult ["a", ""] ["i", "X"] "a\nX"
+    , "R at the end of the line inserts" ~:
+        viResult ["ab", "cd"] ["k", "0", "l", "R", "XYZ", "\ESC"] "aXYZ\ncd"
+    , "dd deletes the line" ~:
+        viResult ["a", "b", "c"] ["k", "d", "d"] "a\nc"
+    , "dd on the last line goes to the line above" ~:
+        viResult ["a", "b"] ["d", "d", "i", "X"] "Xa"
+    , "dd of the only line leaves it empty" ~:
+        viResult ["abc"] ["d", "d"] ""
+    , "a count of dd" ~:
+        viResult ["a", "b", "c"] ["g", "g", "2", "d", "d"] "c"
+    , "p puts deleted lines below" ~:
+        viResult ["a", "b", "c"] ["g", "g", "d", "d", "p"] "b\na\nc"
+    , "P puts yanked lines above" ~:
+        viResult ["a", "b", "c"] ["y", "y", "P"] "a\nb\nc\nc"
+    , "x on an empty line leaves what p puts" ~:
+        viResult ["ab", "", "c"] ["k", "k", "0", "x", "j", "x", "p"] "b\na\nc"
+    , "p puts characters in the line" ~:
+        viResult ["ab", "c"] ["k", "0", "x", "p"] "ba\nc"
+    , "cc changes the line" ~:
+        viResult ["a", "b", "c"] ["k", "c", "c", "X"] "a\nX\nc"
+    , "S changes the line" ~:
+        viResult ["a", "b", "c"] ["k", "S", "X"] "a\nX\nc"
+    , "o opens a line below" ~:
+        viResult ["a", "b"] ["k", "o", "X"] "a\nX\nb"
+    , "O opens a line above" ~:
+        viResult ["a", "b"] ["O", "X"] "a\nX\nb"
+    , "o on the last line, then escape and dd" ~:
+        viResult ["a"] ["o", "\ESC", "d", "d"] "a"
+    , "u undoes o" ~:
+        viResult ["a"] ["o", "X", "\ESC", "u"] "a"
+    , "gg goes to the first line" ~:
+        viResult ["a", " b", "c"] ["g", "g", "i", "X"] "Xa\n b\nc"
+    , "G goes to the last line" ~:
+        viResult ["a", " b", "c"] ["g", "g", "G", "i", "X"] "a\n b\nXc"
+    , "a count of G goes to that line, on its first non-blank" ~:
+        viResult ["a", " b", "c"] ["2", "G", "i", "X"] "a\n Xb\nc"
+    , "J joins the line and the next with a space" ~:
+        viResult ["a", "  b"] ["k", "J", "i", "X"] "aX b"
+    , "a count of J joins as many lines" ~:
+        viResult ["a", "b", "c"] ["g", "g", "3", "J"] "a b c"
+    , "dj deletes the line and the next" ~:
+        viResult ["a", "b", "c"] ["g", "g", "d", "j"] "c"
+    , "dk on the first line does nothing" ~:
+        viResult ["a", "b"] ["g", "g", "d", "k"] "a\nb"
+    , "dG deletes to the last line" ~:
+        viResult ["a", "b", "c"] ["k", "d", "G"] "a"
+    , "dgg deletes to the first line" ~:
+        viResult ["a", "b", "c"] ["k", "d", "g", "g"] "c"
+    , "cj changes the line and the next" ~:
+        viResult ["a", "b", "c"] ["g", "g", "c", "j", "X"] "X\nc"
+    ]
+  where
+    viResult :: [T.Text] -> [B.ByteString] -> T.Text -> Test
+    viResult ls keys expected = test $ do
+        outputs <- runInvocation i
+            ([B.intercalate shiftReturn (map utf8 ls), "\ESC"] ++ keys
+             ++ ["\n"])
+        let written = B.concat (map fixOutput outputs)
+            wanted = output 0 (utf8 expected)
+        assertBool ("the line read isn't " ++ show expected ++ ": "
+                    ++ show written)
+            (wanted `B.isInfixOf` written)
 
 multilineHistoryTests :: Invocation -> Test
 multilineHistoryTests i = "multiline history" ~:

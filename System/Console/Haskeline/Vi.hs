@@ -60,8 +60,8 @@ simpleInsertions = choiceCmd
                    , simpleKey RightKey +> change goRight
                    , simpleKey Backspace +> change deletePrev 
                    , simpleKey Delete +> change deleteNext 
-                   , simpleKey Home +> change moveToStart
-                   , simpleKey End +> change moveToEnd
+                   , simpleKey Home +> change lineStart
+                   , simpleKey End +> change lineEnd
                    , insertChars
                    , ctrlChar 'l' +> clearScreenCmd
                    , ctrlChar 'g' +> editInEditor saveForUndo
@@ -71,7 +71,7 @@ simpleInsertions = choiceCmd
                    , simpleKey SearchReverse +> searchForPrefix Reverse
                    , simpleKey SearchForward +> searchForPrefix Forward
                    , searchHistory
-                   , simpleKey KillLine +> killFromHelper (SimpleMove moveToStart)
+                   , simpleKey KillLine +> killFromHelper (SimpleMove lineStart)
                    , ctrlChar 'w' +> killFromHelper wordErase
                    , completionCmd (simpleChar '\t')
                    ]
@@ -110,50 +110,50 @@ viCommandActions = keyChoiceCmd [
 exitingCommands :: InputKeyCmd CommandMode InsertMode
 exitingCommands =  choiceCmd [ 
                       simpleChar 'i' +> change insertFromCommandMode
-                    , simpleChar 'I' +> change (moveToStart . insertFromCommandMode)
-                    , simpleKey Home +> change (moveToStart . insertFromCommandMode)
+                    , simpleChar 'I' +> change (lineStart . insertFromCommandMode)
+                    , simpleKey Home +> change (lineStart . insertFromCommandMode)
                     , simpleChar 'a' +> change appendFromCommandMode
-                    , simpleChar 'A' +> change (moveToEnd . appendFromCommandMode)
-                    , simpleKey End +> change (moveToStart  . insertFromCommandMode)
-                    , simpleChar 's' +> change (insertFromCommandMode . deleteChar)
-                    , simpleChar 'S' +> noArg >|> killAndStoreI killAll
-                    , simpleChar 'C' +> noArg >|> killAndStoreI (SimpleMove moveToEnd)
+                    , simpleChar 'A' +> change (lineEnd . insertFromCommandMode)
+                    , simpleKey End +> change (lineEnd . insertFromCommandMode)
+                    , simpleChar 's' +> change (withinLine deleteNext . insertFromCommandMode)
+                    , simpleChar 'S' +> noArg >|> killAndStoreI (KillLines True countedLines)
+                    , simpleChar 'C' +> noArg >|> killAndStoreI (SimpleMove lineEnd)
+                    , simpleChar 'o' +> saveForUndo >|> change (openLine 1)
+                    , simpleChar 'O' +> saveForUndo >|> change (openLine 0)
                     ]
+    where
+        -- an empty line below or above the cursor's (this fork)
+        openLine below cm = let im = insertFromCommandMode cm
+                            in insertLines (snd (textLines im) + below) [] im
+
+-- | The start and end of the cursor's line (this fork, see FORK.md).
+lineStart, lineEnd :: InsertMode -> InsertMode
+lineStart = withinLine moveToStart
+lineEnd = withinLine moveToEnd
 
 simpleCmdActions :: InputKeyCmd CommandMode CommandMode
 simpleCmdActions = choiceCmd [ 
                     simpleChar '\ESC' +> change id -- helps break out of loops
                     , simpleChar 'r'   +> replaceOnce 
                     , simpleChar 'R'   +> replaceLoop
-                    , simpleChar 'D' +> noArg >|> killAndStoreCmd (SimpleMove moveToEnd)
+                    , simpleChar 'D' +> noArg >|> killAndStoreCmd (SimpleMove lineEnd)
                     , ctrlChar 'l' +> clearScreenCmd
                     , ctrlChar 'g' +> editInEditor saveForUndo
                     , simpleChar 'u' +> commandUndo
                     , ctrlChar 'r' +> commandRedo
                     -- vi-mode quirk: history is put at the start of the line.
-                    , simpleChar 'j' +> viLineDownOr (historyForward >|> change moveToStart)
-                    , simpleChar 'k' +> viLineUpOr (historyBack >|> change moveToStart)
-                    , simpleKey DownKey +> viLineDownOr (historyForward  >|> change moveToStart)
-                    , simpleKey UpKey +> viLineUpOr (historyBack >|> change moveToStart)
+                    -- in this fork (see FORK.md) they move between the
+                    -- lines of a line with newlines first
+                    , simpleChar 'j' +> lineDownOr (historyForward >|> change moveToStart)
+                    , simpleChar 'k' +> lineUpOr (historyBack >|> change moveToStart)
+                    , simpleKey DownKey +> lineDownOr (historyForward  >|> change moveToStart)
+                    , simpleKey UpKey +> lineUpOr (historyBack >|> change moveToStart)
                     , simpleChar '/' +> viEnterSearch '/' Reverse
                     , simpleChar '?' +> viEnterSearch '?' Forward
                     , simpleChar 'n' +> viSearchHist Reverse []
                     , simpleChar 'N' +> viSearchHist Forward []
-                    , simpleKey KillLine +> noArg >|> killAndStoreCmd (SimpleMove moveToStart)
+                    , simpleKey KillLine +> noArg >|> killAndStoreCmd (SimpleMove lineStart)
                     ]
-
--- | Move to the line above or below (added in this fork, see
--- FORK.md); as in vi the cursor goes on the last character of a line
--- that is shorter than the column, not on the newline after it.
-viLineUpOr, viLineDownOr :: InputCmd CommandMode CommandMode
-                -> InputCmd CommandMode CommandMode
-viLineUpOr otherCmd = lineUpOr otherCmd >|> change offNewline
-viLineDownOr otherCmd = lineDownOr otherCmd >|> change offNewline
-
-offNewline :: CommandMode -> CommandMode
-offNewline (CMode (x:xs) c ys)
-    | baseChar c == '\n' && baseChar x /= '\n' = CMode xs x (c:ys)
-offNewline cm = cm
 
 replaceOnce :: InputCmd CommandMode CommandMode
 replaceOnce = try $ changeFromChar replaceChar
@@ -171,12 +171,19 @@ repeatedCommands = choiceCmd [argumented, doBefore noArg repeatableCommands]
                             ]
 
 pureMovements :: InputKeyCmd (ArgMode CommandMode) CommandMode
-pureMovements = choiceCmd $ charMovements ++ map mkSimpleCommand movements
+pureMovements = choiceCmd $ charMovements ++ lineMovements
+                            ++ map mkSimpleCommand movements
     where
-        charMovements = [ charMovement 'f' $ \c -> goRightUntil $ overChar (==c)
-                        , charMovement 'F' $ \c -> goLeftUntil $ overChar (==c)
-                        , charMovement 't' $ \c -> goRightUntil $ beforeChar (==c)
-                        , charMovement 'T' $ \c -> goLeftUntil $ afterChar (==c)
+        charMovements = [ charMovement 'f' $ \c -> findOnLine goRightUntil $ overChar (==c)
+                        , charMovement 'F' $ \c -> findOnLine goLeftUntil $ overChar (==c)
+                        , charMovement 't' $ \c -> findOnLine goRightUntil $ beforeChar (==c)
+                        , charMovement 'T' $ \c -> findOnLine goLeftUntil $ afterChar (==c)
+                        ]
+        lineMovements = [ simpleChar 'G' +> change (toLine toLastLine)
+                        , simpleChar 'g' +> keyChoiceCmd [
+                                simpleChar 'g' +> change (toLine toFirstLine)
+                                , withoutConsuming (change argState)
+                                ]
                         ]
         mkSimpleCommand (k,move) = k +> change (applyCmdArg move)
         charMovement c move = simpleChar c +> keyChoiceCmd [
@@ -192,16 +199,59 @@ useMovementsForKill alternate useHelper = choiceCmd $
         specialCases = [ simpleChar 'e' +> useHelper (SimpleMove goToWordDelEnd)
                        , simpleChar 'E' +> useHelper (SimpleMove goToBigWordDelEnd)
                        , simpleChar '%' +> useHelper (GenericKill deleteMatchingBrace)
+                       -- as in vi, dw at the end of a line keeps the newline
+                       -- (this fork)
+                       , simpleChar 'w' +> useHelper (SimpleMove (stopAtNewline wordRight))
+                       , simpleChar 'W' +> useHelper (SimpleMove (stopAtNewline bigWordRight))
+                       -- whole lines (this fork)
+                       , simpleChar 'j' +> useHelper (KillLines False toLineBelow)
+                       , simpleChar 'k' +> useHelper (KillLines False toLineAbove)
+                       , simpleChar 'G' +> useHelper (KillLines False toLastLine)
+                       , simpleChar 'g' +> keyChoiceCmd [
+                                simpleChar 'g' +> useHelper (KillLines False toFirstLine)
+                                , withoutConsuming alternate]
                        -- Note 't' and 'f' behave differently than in pureMovements.
-                       , charMovement 'f' $ \c -> goRightUntil $ afterChar (==c)
-                       , charMovement 'F' $ \c -> goLeftUntil $ overChar (==c)
-                       , charMovement 't' $ \c -> goRightUntil $ overChar (==c)
-                       , charMovement 'T' $ \c -> goLeftUntil $ afterChar (==c)
+                       , charMovement 'f' $ \c -> findOnLine goRightUntil $ afterChar (==c)
+                       , charMovement 'F' $ \c -> findOnLine goLeftUntil $ overChar (==c)
+                       , charMovement 't' $ \c -> findOnLine goRightUntil $ overChar (==c)
+                       , charMovement 'T' $ \c -> findOnLine goLeftUntil $ afterChar (==c)
                        ]
         charMovement c move = simpleChar c +> keyChoiceCmd [
                                     useChar (useHelper . SimpleMove . move)
                                     , withoutConsuming alternate]
 
+
+-- | f, F, t and T look on the cursor's line only, and stay where they are
+-- when the character isn't there (this fork, see FORK.md).
+findOnLine :: ((InsertMode -> Bool) -> InsertMode -> InsertMode)
+                -> (InsertMode -> Bool) -> InsertMode -> InsertMode
+findOnLine search found = withinLine $ \im ->
+    let im' = search found im
+    in if found im' then im' else im
+
+-- | Go to a line, on its first non-blank (this fork, see FORK.md).
+toLine :: LineTarget -> ArgMode CommandMode -> CommandMode
+toLine target am = maybe cm (\l -> enterCommandModeRight (atLine l ls))
+                        (target (arg am) current (length ls - 1))
+  where
+    cm = argState am
+    (ls, current) = textLines (insertFromCommandMode cm)
+
+-- | The lines dd, yy, cc and S take; the line below or above for j and k,
+-- the last line or a line by number for G, and the first line or a line by
+-- number for gg (this fork, see FORK.md).
+countedLines, toLineBelow, toLineAbove, toLastLine, toFirstLine :: LineTarget
+countedLines n current final = Just $ min final (current + max 1 n - 1)
+toLineBelow n current final
+    | current < final = Just $ min final (current + max 1 n)
+    | otherwise = Nothing
+toLineAbove n current _
+    | current > 0 = Just $ max 0 (current - max 1 n)
+    | otherwise = Nothing
+toLastLine 0 _ final = Just final
+toLastLine n _ final = Just $ min final (n - 1)
+toFirstLine 0 _ _ = Just 0
+toFirstLine n _ final = Just $ min final (n - 1)
 
 repeatableCommands :: InputKeyCmd (ArgMode CommandMode) EitherMode
 repeatableCommands = choiceCmd
@@ -214,25 +264,41 @@ repeatableCommands = choiceCmd
 
 repeatableCmdMode :: InputKeyCmd (ArgMode CommandMode) CommandMode
 repeatableCmdMode = choiceCmd
-                    [ simpleChar 'x' +> repeatableChange deleteChar
-                    , simpleChar 'X' +> repeatableChange (withCommandMode deletePrev)
-                    , simpleChar '~' +> repeatableChange (goRight . flipCase)
-                    , simpleChar 'p' +> storedCmdAction (pasteCommand pasteGraphemesAfter)
-                    , simpleChar 'P' +> storedCmdAction (pasteCommand pasteGraphemesBefore)
+                    -- x and X kill, as dl and dh (this fork)
+                    [ simpleChar 'x' +> killAndStoreCmd (SimpleMove (withinLine goRight))
+                    , simpleChar 'X' +> killAndStoreCmd (SimpleMove (withinLine goLeft))
+                    , simpleChar '~' +> repeatableChange (withinLine goRight . flipCase)
+                    , simpleChar 'J' +> storedCmdAction (saveForUndo >|> change joinLines')
+                    , simpleChar 'p' +> storedCmdAction (pasteCommand pasteAfter)
+                    , simpleChar 'P' +> storedCmdAction (pasteCommand pasteBefore)
                     , simpleChar 'd' +> deletionCmd
                     , simpleChar 'y' +> yankCommand
                     , ctrlChar 'w' +> killAndStoreCmd wordErase
                     , pureMovements
                     ]
     where
-        repeatableChange f = storedCmdAction (saveForUndo >|> change (applyArg f))
+        repeatableChange f = storedCmdAction (saveForUndo >|> change (applyCmdArg f))
+        -- J joins as many lines as its count, two at least (this fork)
+        joinLines' am = withCommandMode
+                            (\im -> iterate joinLine im !! max 1 (arg am - 1))
+                            (argState am)
 
-flipCase :: CommandMode -> CommandMode
-flipCase CEmpty = CEmpty
-flipCase (CMode xs y zs) = CMode xs (modifyBaseChar flipCaseG y) zs
+flipCase :: InsertMode -> InsertMode
+flipCase (IMode xs (y:ys)) = IMode xs (modifyBaseChar flipCaseG y : ys)
     where
         flipCaseG c | isLower c = toUpper c
                     | otherwise = toLower c
+flipCase im = im
+
+-- | Whole lines go in below or above the cursor's line (this fork, see
+-- FORK.md).
+pasteAfter, pasteBefore :: Killed -> CommandMode -> CommandMode
+pasteAfter (Killed gs True) = withCommandMode $ \im ->
+                                insertLines (snd (textLines im) + 1) gs im
+pasteAfter (Killed gs False) = pasteGraphemesAfter gs
+pasteBefore (Killed gs True) = withCommandMode $ \im ->
+                                insertLines (snd (textLines im)) gs im
+pasteBefore (Killed gs False) = pasteGraphemesBefore gs
 
 repeatableCmdToIMode :: InputKeyCmd (ArgMode CommandMode) EitherMode
 repeatableCmdToIMode = simpleChar 'c' +> deletionToInsertCmd
@@ -240,7 +306,7 @@ repeatableCmdToIMode = simpleChar 'c' +> deletionToInsertCmd
 deletionCmd :: InputCmd (ArgMode CommandMode) CommandMode
 deletionCmd = keyChoiceCmd
                     [ reinputArg >+> deletionCmd
-                    , simpleChar 'd' +> killAndStoreCmd killAll
+                    , simpleChar 'd' +> killAndStoreCmd (KillLines False countedLines)
                     , useMovementsForKill (change argState) killAndStoreCmd
                     , withoutConsuming (change argState)
                     ]
@@ -248,12 +314,13 @@ deletionCmd = keyChoiceCmd
 deletionToInsertCmd :: InputCmd (ArgMode CommandMode) EitherMode
 deletionToInsertCmd = keyChoiceCmd
         [ reinputArg >+> deletionToInsertCmd
-        , simpleChar 'c' +> killAndStoreIE killAll
+        , simpleChar 'c' +> killAndStoreIE (KillLines True countedLines)
         -- vim, for whatever reason, treats cw same as ce and cW same as cE.
         -- readline does this too, so we should also.
         , simpleChar 'w' +> killAndStoreIE (SimpleMove goToWordDelEnd)
         , simpleChar 'W' +> killAndStoreIE (SimpleMove goToBigWordDelEnd)
-        , useMovementsForKill (liftM Left . change argState) killAndStoreIE
+        , useMovementsForKill (liftM Left . change argState)
+                                (killAndStoreIE . changingLines)
         , withoutConsuming (return . Left . argState)
         ]
 
@@ -261,12 +328,17 @@ deletionToInsertCmd = keyChoiceCmd
 yankCommand :: InputCmd (ArgMode CommandMode) CommandMode
 yankCommand = keyChoiceCmd
                 [ reinputArg >+> yankCommand
-                , simpleChar 'y' +> copyAndStore killAll
+                , simpleChar 'y' +> copyAndStore (KillLines False countedLines)
                 , useMovementsForKill (change argState) copyAndStore
                 , withoutConsuming (change argState)
                 ]
     where
         copyAndStore = storedCmdAction . copyFromArgHelper
+
+-- | c leaves an empty line in place of the lines it takes (this fork).
+changingLines :: KillHelper -> KillHelper
+changingLines (KillLines _ target) = KillLines True target
+changingLines helper = helper
 
 reinputArg :: LineState s => InputKeyCmd (ArgMode s) (ArgMode s)
 reinputArg = foreachDigit restartArg ['1'..'9'] >+> loop
@@ -277,28 +349,32 @@ reinputArg = foreachDigit restartArg ['1'..'9'] >+> loop
             , withoutConsuming return
             ]
 
+wordRight, bigWordRight :: InsertMode -> InsertMode
+wordRight = goRightUntil $ atStart isWordChar .||. atStart isOtherChar
+bigWordRight = goRightUntil (atStart isBigWordChar)
+
 goToWordDelEnd, goToBigWordDelEnd :: InsertMode -> InsertMode
 goToWordDelEnd = goRightUntil $ atStart (not . isWordChar)
                                     .||. atStart (not . isOtherChar)
 goToBigWordDelEnd = goRightUntil $ atStart (not . isBigWordChar)
 
 
+-- In this fork (see FORK.md) h, l, 0, $ and ^ stay on the cursor's line.
 movements :: [(Key,InsertMode -> InsertMode)]
-movements = [ (simpleChar 'h', goLeft)
-            , (simpleChar 'l', goRight)
-            , (simpleChar ' ', goRight)
-            , (simpleKey LeftKey, goLeft)
-            , (simpleKey RightKey, goRight)
-            , (simpleChar '0', moveToStart)
-            , (simpleChar '$', moveToEnd)
-            , (simpleChar '^', skipRight isSpace . moveToStart)
+movements = [ (simpleChar 'h', withinLine goLeft)
+            , (simpleChar 'l', withinLine goRight)
+            , (simpleChar ' ', withinLine goRight)
+            , (simpleKey LeftKey, withinLine goLeft)
+            , (simpleKey RightKey, withinLine goRight)
+            , (simpleChar '0', lineStart)
+            , (simpleChar '$', lineEnd)
+            , (simpleChar '^', withinLine $ skipRight isSpace . moveToStart)
             , (simpleChar '%', findMatchingBrace)
             ------------------
             -- Word movements
             -- move to the start of the next word
-            , (simpleChar 'w', goRightUntil $
-                                atStart isWordChar .||. atStart isOtherChar)
-            , (simpleChar 'W', goRightUntil (atStart isBigWordChar))
+            , (simpleChar 'w', wordRight)
+            , (simpleChar 'W', bigWordRight)
             -- move to the beginning of the previous word
             , (simpleChar 'b', goLeftUntil $
                                 atStart isWordChar .||. atStart isOtherChar)
@@ -418,8 +494,10 @@ killAndStoreI = storedIAction . killFromArgHelper
 killAndStoreIE :: MonadIO m => KillHelper -> Command (ViT m) (ArgMode CommandMode) EitherMode
 killAndStoreIE helper = storedAction (killFromArgHelper helper >|> return . Right)
 
+-- | 0, which counts as 1 but tells G and gg that no count was typed (this
+-- fork).
 noArg :: Monad m => Command m s (ArgMode s)
-noArg = return . startArg 1
+noArg = return . startArg 0
 
 -------------------
 -- Vi-style searching

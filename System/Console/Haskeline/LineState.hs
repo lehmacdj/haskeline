@@ -37,6 +37,14 @@ module System.Console.Haskeline.LineState(
                     transposeChars,
                     lineUp,
                     lineDown,
+                    -- *** Lines (added in this fork, see FORK.md)
+                    withinLine,
+                    stopAtNewline,
+                    textLines,
+                    atLine,
+                    deleteLines,
+                    insertLines,
+                    joinLine,
                     -- *** Moving to word boundaries
                     goRightUntil,
                     goLeftUntil,
@@ -47,7 +55,6 @@ module System.Console.Haskeline.LineState(
                     overChar,
                     -- ** CommandMode
                     CommandMode(..),
-                    deleteChar,
                     replaceChar,
                     pasteGraphemesBefore,
                     pasteGraphemesAfter,
@@ -71,6 +78,7 @@ module System.Console.Haskeline.LineState(
                     ) where
 
 import Data.Char
+import Data.List (intercalate)
 
 -- | A 'Grapheme' is a fundamental unit of display for the UI.  Several characters in sequence
 -- can represent one grapheme; for example, an @a@ followed by the diacritic @\'\\768\'@ should
@@ -247,6 +255,91 @@ lineDown (IMode xs ys) = case break isNewlineG ys of
 isNewlineG :: Grapheme -> Bool
 isNewlineG g = baseChar g == '\n'
 
+newlineG :: Grapheme
+newlineG = baseGrapheme '\n'
+
+-- | Do a movement or an edit on the cursor's line alone, as though the text
+-- had no other lines (added in this fork, see FORK.md).
+withinLine :: (InsertMode -> InsertMode) -> InsertMode -> InsertMode
+withinLine f (IMode xs ys) = IMode (xs' ++ above) (ys' ++ below)
+  where
+    (current, above) = break isNewlineG xs
+    (rest, below) = break isNewlineG ys
+    IMode xs' ys' = f (IMode current rest)
+
+-- | A movement that stops at the end of the cursor's line instead of
+-- going on into the next one, unless it starts there; vi's dw and yw
+-- (added in this fork, see FORK.md).
+stopAtNewline :: (InsertMode -> InsertMode) -> InsertMode -> InsertMode
+stopAtNewline move im@(IMode xs ys)
+    | not (null rest) && length xs' - length xs > length rest
+        = IMode (reverse rest ++ xs) (drop (length rest) ys)
+    | otherwise = im'
+  where
+    rest = takeWhile (not . isNewlineG) ys
+    im'@(IMode xs' _) = move im
+
+-- | The lines of the text, and the index of the cursor's line (added in
+-- this fork, see FORK.md).
+textLines :: InsertMode -> ([[Grapheme]], Int)
+textLines (IMode xs ys) = (splitLines (reverse xs ++ ys),
+                           length (filter isNewlineG xs))
+
+splitLines :: [Grapheme] -> [[Grapheme]]
+splitLines gs = case break isNewlineG gs of
+    (l, []) -> [l]
+    (l, _:rest) -> l : splitLines rest
+
+joinLines :: [[Grapheme]] -> [Grapheme]
+joinLines = intercalate [newlineG]
+
+isBlank :: Char -> Bool
+isBlank c = isSpace c && c /= '\n'
+
+-- | The text of the lines with the cursor on the first non-blank of line
+-- k, or of the last line when there are fewer.
+atLine :: Int -> [[Grapheme]] -> InsertMode
+atLine k ls = skipRight isBlank $ IMode (reverse before) (joinLines after)
+  where
+    (above, after) = splitAt (max 0 (min (length ls - 1) k)) ls
+    before = concatMap (++ [newlineG]) above
+
+-- | Delete lines i to j, leaving an empty line in their place when asked:
+-- the deleted lines, and the text with the cursor on the first non-blank of
+-- the line that is now line i.
+deleteLines :: Bool -> Int -> Int -> InsertMode -> ([Grapheme], InsertMode)
+deleteLines leaveEmpty i j im = (joinLines deleted, atLine i (atLeastOne kept))
+  where
+    (above, rest) = splitAt i (fst (textLines im))
+    (deleted, below) = splitAt (j - i + 1) rest
+    kept = above ++ [[] | leaveEmpty] ++ below
+    atLeastOne [] = [[]]
+    atLeastOne ls = ls
+
+-- | Put lines in the text before line k, with the cursor on the first
+-- non-blank of the first of them.
+insertLines :: Int -> [Grapheme] -> InsertMode -> InsertMode
+insertLines k gs im = atLine k (above ++ splitLines gs ++ below)
+  where (above, below) = splitAt k (fst (textLines im))
+
+-- | Join the cursor's line and the next, as vi's J does: the next line's
+-- leading blanks become one space (none when either line ends there or the
+-- cursor's line ends in a blank), with the cursor on it, or where the lines
+-- were joined.
+joinLine :: InsertMode -> InsertMode
+joinLine im@(IMode xs ys) = case break isNewlineG ys of
+    (_, []) -> im
+    (rest, _:below) ->
+        let below' = dropWhile (isBlank . baseChar) below
+            current = reverse rest ++ xs
+            space = [baseGrapheme ' ' | not (endsLine below'),
+                                        not (endsLine current),
+                                        not (isBlank (baseChar (head current)))]
+        in IMode current (space ++ below')
+  where
+    endsLine [] = True
+    endsLine (g:_) = isNewlineG g
+
 transposeChars :: InsertMode -> InsertMode
 transposeChars (IMode (x:xs) (y:ys)) = IMode (x:y:xs) ys
 transposeChars (IMode (y:x:xs) []) = IMode (x:y:xs) []
@@ -264,24 +357,29 @@ replaceCharIM c im
                     IMode (x:xs) ys -> IMode (addCombiner x c:xs) ys
     | otherwise = let g = baseGrapheme c
                   in case im of
-                    IMode xs [] -> IMode (g:xs) []
-                    IMode xs (_:ys) -> IMode (g:xs) ys
+                    -- at the end of a line R inserts (this fork)
+                    IMode xs (y:ys) | not (isNewlineG y) -> IMode (g:xs) ys
+                    IMode xs ys -> IMode (g:xs) ys
 
 
 -- | Used by vi mode.  Considers the cursor to be located over some specific character.
 -- The first list is reversed.
-data CommandMode = CMode [Grapheme] Grapheme [Grapheme] | CEmpty
+--
+-- In this fork (see FORK.md) the cursor is on a newline only on an empty
+-- line (the newline that ends it), and 'CEnd' is the cursor on an empty
+-- last line: the text is empty or ends in a newline, and the list is the
+-- text, reversed.
+data CommandMode = CMode [Grapheme] Grapheme [Grapheme] | CEnd [Grapheme]
                     deriving Show
 
 instance LineState CommandMode where
-    beforeCursor prefix CEmpty = prefix
+    beforeCursor prefix (CEnd xs) = prefix ++ reverse xs
     beforeCursor prefix (CMode xs _ _) = prefix ++ reverse xs
-    afterCursor CEmpty = []
+    afterCursor (CEnd _) = []
     afterCursor (CMode _ c ys) = c:ys
 
 instance Result CommandMode where
-    toResult CEmpty = ""
-    toResult (CMode xs c ys) = graphemesToString $ reverse xs ++ (c:ys)
+    toResult = toResult . insertFromCommandMode
 
 instance Save CommandMode where
     save = insertFromCommandMode
@@ -289,27 +387,21 @@ instance Save CommandMode where
 
 instance Move CommandMode where
     goLeft (CMode (x:xs) c ys) = CMode xs x (c:ys)
+    goLeft (CEnd (x:xs)) = CMode xs x []
     goLeft cm = cm
 
     goRight (CMode xs c (y:ys)) = CMode (c:xs) y ys
     goRight cm = cm
 
-    moveToStart (CMode xs c ys) = let zs = reverse xs ++ (c:ys) in CMode [] (head zs) (tail zs)
-    moveToStart CEmpty = CEmpty
-
-    moveToEnd (CMode xs c ys) = let zs = reverse ys ++ (c:xs) in CMode (tail zs) (head zs) []
-    moveToEnd CEmpty = CEmpty
-
-deleteChar :: CommandMode -> CommandMode
-deleteChar (CMode xs _ (y:ys)) = CMode xs y ys
-deleteChar (CMode (x:xs) _ []) = CMode xs x []
-deleteChar _ = CEmpty
+    moveToStart = withCommandMode moveToStart
+    moveToEnd = withCommandMode moveToEnd
 
 replaceChar :: Char -> CommandMode -> CommandMode
 replaceChar c (CMode xs d ys)
+    | isNewlineG d              = CMode xs d ys -- an empty line (this fork)
     | not (isCombiningChar c)   = CMode xs (baseGrapheme c) ys
     | otherwise                 = CMode xs (addCombiner d c) ys
-replaceChar _ CEmpty = CEmpty
+replaceChar _ cm = cm
 
 pasteGraphemesBefore, pasteGraphemesAfter :: [Grapheme] -> CommandMode -> CommandMode
 pasteGraphemesBefore [] = id
@@ -321,23 +413,34 @@ pasteGraphemesAfter s = enterCommandMode . insertGraphemes s . appendFromCommand
 ------------------------
 -- Transitioning between modes
 
+-- | Leaving insert mode the cursor goes on the character before it, or
+-- stays at the start of a line (this fork).
 enterCommandMode, enterCommandModeRight :: InsertMode -> CommandMode
-enterCommandMode (IMode (x:xs) ys) = CMode xs x ys
-enterCommandMode (IMode [] (y:ys)) = CMode [] y ys
-enterCommandMode _ = CEmpty
+enterCommandMode (IMode (x:xs) ys)
+    | not (isNewlineG x) = CMode xs x ys
+enterCommandMode im = enterCommandModeRight im
 
-enterCommandModeRight (IMode xs (y:ys)) = CMode xs y ys
-enterCommandModeRight (IMode (x:xs) []) = CMode xs x []
-enterCommandModeRight _ = CEmpty
+-- | The cursor goes on the character after it, or on the last character of
+-- a line it is at the end of (this fork).
+enterCommandModeRight (IMode xs (y:ys)) = offNewline (CMode xs y ys)
+enterCommandModeRight (IMode (x:xs) [])
+    | not (isNewlineG x) = CMode xs x []
+enterCommandModeRight (IMode xs []) = CEnd xs
 
+offNewline :: CommandMode -> CommandMode
+offNewline (CMode (x:xs) c ys)
+    | isNewlineG c && not (isNewlineG x) = CMode xs x (c:ys)
+offNewline cm = cm
 
 insertFromCommandMode, appendFromCommandMode :: CommandMode -> InsertMode
 
-insertFromCommandMode CEmpty = emptyIM
+insertFromCommandMode (CEnd xs) = IMode xs []
 insertFromCommandMode (CMode xs c ys) = IMode xs (c:ys)
 
-appendFromCommandMode CEmpty = emptyIM
-appendFromCommandMode (CMode xs c ys) = IMode (c:xs) ys
+-- | On an empty line this inserts in it (this fork).
+appendFromCommandMode (CMode xs c ys)
+    | not (isNewlineG c) = IMode (c:xs) ys
+appendFromCommandMode cm = insertFromCommandMode cm
 
 withCommandMode :: (InsertMode -> InsertMode) -> CommandMode -> CommandMode
 withCommandMode f = enterCommandModeRight . f . insertFromCommandMode

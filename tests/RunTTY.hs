@@ -4,6 +4,7 @@
 module RunTTY (Invocation(..),
             runInvocation,
             assertInvocation,
+            fixOutput,
             testI,
             setEnv,
             setLang,

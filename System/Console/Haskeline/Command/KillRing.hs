@@ -27,7 +27,11 @@ rotate (Stack [] ys) = rotate (Stack (reverse ys) [])
 push :: a -> Stack a -> Stack a
 push x (Stack xs ys) = Stack (x:xs) ys
 
-type KillRing = Stack [Grapheme]
+-- | What was killed, and whether it is whole lines (vi's dd, yy, cc and the
+-- like, added in this fork, see FORK.md), which vi puts back as lines.
+data Killed = Killed {killedText :: [Grapheme], killedLines :: Bool}
+
+type KillRing = Stack Killed
 
 runKillRing :: MonadIO m => ReaderT (IORef KillRing) m a -> m a
 runKillRing act = do
@@ -36,7 +40,7 @@ runKillRing act = do
 
 
 pasteCommand :: (Save s, MonadState KillRing m, MonadState Undo m)
-            => ([Grapheme] -> s -> s) -> Command m (ArgMode s) s
+            => (Killed -> s -> s) -> Command m (ArgMode s) s
 pasteCommand use = \s -> do
     ms <- liftM peek get
     case ms of
@@ -55,38 +59,52 @@ deleteFromDiff' (IMode xs1 ys1) (IMode xs2 ys2)
 killFromHelper :: (MonadState KillRing m, MonadState Undo m,
                         Save s, Save t)
                 => KillHelper -> Command m s t
-killFromHelper helper = saveForUndo >|> \oldS -> do
-    let (gs,newIM) = applyHelper helper (save oldS)
-    modify (push gs)
-    setState (restore newIM)
+killFromHelper helper = killFromArgHelper helper . startArg 0
 
+-- | A kill that finds nothing to kill (vi's x on an empty line, dj on the
+-- last line) leaves the line, the kill ring and undo as they were (this
+-- fork).
 killFromArgHelper :: (MonadState KillRing m, MonadState Undo m, Save s, Save t)
                 => KillHelper -> Command m (ArgMode s) t
-killFromArgHelper helper = saveForUndo >|> \oldS -> do
-    let (gs,newIM) = applyArgHelper helper (fmap save oldS)
-    modify (push gs)
-    setState (restore newIM)
+killFromArgHelper helper = \oldS ->
+    case applyArgHelper helper (fmap save oldS) of
+        Nothing -> setState (restore (save oldS))
+        Just (killed,newIM) -> do
+            modify (saveToUndo oldS)
+            modify (push killed)
+            setState (restore newIM)
 
 copyFromArgHelper :: (MonadState KillRing m, Save s)
                 => KillHelper -> Command m (ArgMode s) s
 copyFromArgHelper helper = \oldS -> do
-    let (gs,_) = applyArgHelper helper (fmap save oldS)
-    modify (push gs)
+    mapM_ (modify . push . fst) (applyArgHelper helper (fmap save oldS))
     setState (argState oldS)
 
 
 data KillHelper = SimpleMove (InsertMode -> InsertMode)
                  | GenericKill (InsertMode -> ([Grapheme],InsertMode))
         -- a generic kill gives more flexibility, but isn't repeatable.
-        -- for example: dd,cc, %
+        -- for example: %
+                 | KillLines Bool LineTarget
+        -- whole lines, from the cursor's line to the target line, leaving
+        -- an empty line in their place with True (this fork)
 
-killAll :: KillHelper
-killAll = GenericKill $ \(IMode xs ys) -> (reverse xs ++ ys, emptyIM)
+-- | The line a count (0 when none was typed) goes to, from the cursor's
+-- line and the last line; Nothing when there is no such line.
+type LineTarget = Int -> Int -> Int -> Maybe Int
 
-applyHelper :: KillHelper -> InsertMode -> ([Grapheme],InsertMode)
-applyHelper (SimpleMove move) im = deleteFromDiff' im (move im)
-applyHelper (GenericKill act) im = act im
+applyArgHelper :: KillHelper -> ArgMode InsertMode -> Maybe (Killed,InsertMode)
+applyArgHelper (SimpleMove move) im
+    = case deleteFromDiff' (argState im) (applyArg move im) of
+        ([], _) -> Nothing
+        killed -> Just (chars killed)
+applyArgHelper (GenericKill act) im = Just $ chars $ act (argState im)
+applyArgHelper (KillLines leaveEmpty target) am = do
+    let (ls, current) = textLines (argState am)
+    line <- target (arg am) current (length ls - 1)
+    let (gs, im) = deleteLines leaveEmpty (min current line) (max current line)
+                                (argState am)
+    return (Killed gs True, im)
 
-applyArgHelper :: KillHelper -> ArgMode InsertMode -> ([Grapheme],InsertMode)
-applyArgHelper (SimpleMove move) im = deleteFromDiff' (argState im) (applyArg move im)
-applyArgHelper (GenericKill act) im = act (argState im)
+chars :: ([Grapheme],InsertMode) -> (Killed,InsertMode)
+chars (gs,im) = (Killed gs False, im)

@@ -121,8 +121,34 @@ the ormolu fix tool off.
   the history only from the first or last line. In Vi command mode the
   cursor goes on the last character of a shorter line. `LineState.hs`
   (`lineUp`, `lineDown`), `Command/History.hs` (`lineUpOr`, `lineDownOr`),
-  `Vi.hs`. Other motions (`0`, `$`, Home, End, ctrl-a, ctrl-e) still go to
-  the start or end of the whole line.
+  `Vi.hs`. In Emacs mode the other motions (Home, End, ctrl-a, ctrl-e)
+  still go to the start or end of the whole line; Vi mode's work on lines
+  (below).
+- Vi mode works on the lines of a line with newlines as vim does on the
+  lines of a file:
+  - `0`, `^`, `$`, `h`, `l`, `f`, `F`, `t`, `T`, Home and End (in both
+    modes), and so `C`, `D`, `I`, `A`, `x`, `X`, `s`, ctrl-u and `d`, `c`
+    and `y` with them, stay on the cursor's line, as does `dw` (`yw`) at
+    the end of a line. `f`, `F`, `t` and `T` don't move when the character
+    isn't on the line (upstream they went to the end).
+  - `dd`, `yy`, `cc` and `S` take the cursor's line (a count: that many),
+    not the whole text, and `j`, `k`, `G` and `gg` after `d`, `c` and `y`
+    take whole lines too. Whole lines go in the kill ring as lines: `p`
+    and `P` put them below or above the cursor's line.
+  - New commands: `o` and `O` open a line below or above; `G` goes to the
+    last line and `gg` to the first, or with a count to that line; `J`
+    joins the line and the next (with a count, that many lines).
+  - The cursor in command mode is on a newline only on an empty line, and
+    can be on an empty last line (`CommandMode`'s `CEnd`, in place of
+    upstream's `CEmpty`). Escape at the start of a line leaves the cursor
+    there instead of on the line above.
+  - `r` doesn't replace a newline, and `R` at the end of a line inserts.
+  - `x` and `X` put what they delete in the kill ring, as `dl` and `dh` do
+    (`xp` swaps two characters). A kill that deletes nothing, in either
+    mode, leaves the kill ring and undo as they were.
+  `LineState.hs` (`withinLine`, `textLines`, `deleteLines`, `insertLines`,
+  `joinLine`, `CommandMode`), `Command/KillRing.hs` (`Killed`,
+  `KillLines`), `Vi.hs`.
 - The history file can hold entries with newlines: it starts with the line
   `# haskeline history: escaped entries`, and its entries are escaped
   (`\\` and `\n`). A file without that line is read as before, one entry

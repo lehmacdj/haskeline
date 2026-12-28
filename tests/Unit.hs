@@ -370,7 +370,7 @@ forked :: Invocation -> Invocation
 forked i = i { progArgs = "forked" : progArgs i }
 
 -- The test program catching ctrl-c with a handler the GHC runtime doesn't
--- know, as ge does.
+-- know.
 unheld :: Invocation -> Invocation
 unheld i = i { progArgs = "unheld" : progArgs i }
 

@@ -6,7 +6,7 @@
  * lets them go by while the editor has the terminal. This is done here with
  * sigaction, saving and restoring the actions exactly, rather than through
  * the GHC runtime's table of handlers, which a program may have bypassed for
- * its own handler (as ge does) and which would then restore the wrong one.
+ * its own handler and which would then restore the wrong one.
  * The signals are caught by a handler that does nothing rather than
  * ignored, since an ignored signal stays ignored in the editor that is
  * started meanwhile and a caught one is reset to its default there. */

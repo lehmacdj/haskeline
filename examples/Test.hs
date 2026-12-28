@@ -26,7 +26,7 @@ Usage:
 Added in this fork (see FORK.md), before the others:
 ./Test forked ...  (read the lines on a thread of its own, as ge does)
 ./Test unheld ...  (catch ctrl-c with a handler the GHC runtime doesn't know,
-                    as ge does, rather than with withInterrupt)
+                    rather than with withInterrupt)
 --}
 
 mySettings :: Settings IO
@@ -71,9 +71,11 @@ main = do
                             loop inputFunc (n+1)
 
 -- | Throw 'Interrupt' to the thread on ctrl-c, with the handler taken out of
--- the GHC runtime's table, as ge's installHandlerUnheld does (see its
--- comment there): a program that restores the handler through the
--- runtime then restores the wrong one.
+-- the GHC runtime's table. A program can do this because the runtime blocks
+-- the signals in that table during each garbage collection, and on macOS one
+-- that arrives then can wait until the main thread wakes for another reason.
+-- Code that restores the handler through the runtime (`installHandler`)
+-- then restores the wrong one, so haskeline must not.
 installUnheldInterrupt :: ThreadId -> IO ()
 #ifdef mingw32_HOST_OS
 installUnheldInterrupt _ = return ()

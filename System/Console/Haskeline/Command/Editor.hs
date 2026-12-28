@@ -103,7 +103,7 @@ withTerminalForEditor run = do
 -- runs, as a shell does while a program it started has the terminal. Not
 -- 'delegate_ctlc': that saves and restores the handlers through the GHC
 -- runtime's table, which doesn't know a handler that a program installed
--- without it (as ge does), and so restores the wrong one; and it rethrows
+-- without it, and so restores the wrong one; and it rethrows
 -- an interrupt that ended the editor as 'UserInterrupt'. See
 -- @cbits/h_signals.c@.
 holdingInterrupts :: IO a -> IO a

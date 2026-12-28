@@ -25,7 +25,7 @@ the ormolu fix tool off.
   with `sigaction` (`cbits/h_signals.c`), restoring exactly the actions it
   had; not with `process`'s `delegate_ctlc`, which restores the handler
   that the GHC runtime knows, the wrong one for a program that installed
-  its own without it (as ge does), and rethrows an interrupt that ended the
+  its own without it, and rethrows an interrupt that ended the
   editor. The editor's output isn't cleared from the screen: an editor that
   leaves some there (`code --wait`'s message) leaves the line drawn wrong
   until it is redrawn (ctrl-l).
@@ -176,7 +176,7 @@ that long (the program may write it in several writes).
 `haskeline-examples-Test` is built `-threaded`, as ge is, and with the
 argument `forked` reads its lines on a thread of its own, as ge does.
 With `unheld` it catches ctrl-c with a handler that the GHC runtime
-doesn't know, as ge does, instead of with `withInterrupt`.
+doesn't know, instead of with `withInterrupt`.
 
 The third "history encoding" test, which reads the history in latin-1, is
 skipped on macOS: GHC's locale encoding there is UTF-8 whatever `LANG`

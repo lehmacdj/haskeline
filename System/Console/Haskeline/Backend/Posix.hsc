@@ -29,7 +29,7 @@ import Data.Maybe (catMaybes, isJust, mapMaybe)
 import Data.Char (isControl)
 import System.Posix.Signals.Exts
 import System.Posix.Types(Fd(..))
-import Data.Foldable (foldl')
+import qualified Data.Foldable as Foldable
 import System.IO
 import System.Environment
 
@@ -194,7 +194,7 @@ insertIntoTree ((c:cs),k) (TreeMap m) = TreeMap (Map.alter f c m)
                                     else (y, alterSubtree t)
 
 listToTree :: Ord a => [([a],b)] -> TreeMap a b
-listToTree = foldl' (flip insertIntoTree) emptyTreeMap
+listToTree = Foldable.foldl' (flip insertIntoTree) emptyTreeMap
 
 -- for debugging '
 mapLines :: (Show a, Show b) => TreeMap a b -> [String]

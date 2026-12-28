@@ -41,7 +41,7 @@ whenLegacy s = if legacyEncoding then s else B.empty
 main :: IO ()
 main = do
     -- forkProcess needs an absolute path to the binary.
-    p <- head . lines <$> readProcess "which" ["haskeline-examples-Test"] ""
+    p:_ <- lines <$> readProcess "which" ["haskeline-examples-Test"] ""
     cwd <- getWorkingDirectory
     -- without HOME haskeline finds the home directory of whoever runs the
     -- tests, and their ~/.haskeline (this fork, see FORK.md)

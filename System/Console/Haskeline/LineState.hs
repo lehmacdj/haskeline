@@ -341,8 +341,9 @@ joinLine im@(IMode xs ys) = case break isNewlineG ys of
         let below' = dropWhile (isBlank . baseChar) below
             current = reverse rest ++ xs
             space = [baseGrapheme ' ' | not (endsLine below'),
-                                        not (endsLine current),
-                                        not (isBlank (baseChar (head current)))]
+                                        g:_ <- [current],
+                                        not (isNewlineG g),
+                                        not (isBlank (baseChar g))]
         in IMode current (space ++ below')
   where
     endsLine [] = True

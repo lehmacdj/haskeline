@@ -10,7 +10,7 @@ module System.Console.Haskeline.Backend.WCWidth(
 
 import System.Console.Haskeline.LineState
 
-import Data.List (foldl')
+import qualified Data.List as List
 import Foreign.C.Types
 
 foreign import ccall unsafe haskeline_mk_wcwidth :: CInt -> CInt
@@ -25,7 +25,7 @@ gWidth :: Grapheme -> Int
 gWidth g = wcwidth (baseChar g)
 
 gsWidth :: [Grapheme] -> Int
-gsWidth = foldl' (+) 0 . map gWidth
+gsWidth = List.foldl' (+) 0 . map gWidth
 
 -- | Split off the maximal list which is no more than the given width.
 -- returns the width of that list.

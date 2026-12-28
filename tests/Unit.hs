@@ -23,6 +23,7 @@ import System.Posix.Directory (getWorkingDirectory)
 import Control.Concurrent (threadDelay)
 import Test.HUnit
 
+import Pty (runStoppedInPty)
 import RunTTY
 
 legacyEncoding :: Bool
@@ -361,6 +362,7 @@ forkTests cwd i = "fork" ~: test
     , emacsLineTests (setUTF8 i)
     , editorTests cwd (setUTF8 i)
     , keyboardProtocolTests cwd (setUTF8 i)
+    , stoppedTests (setUTF8 i)
     ]
 
 -- The test program reading its lines on a thread of its own, as ge does.
@@ -371,6 +373,21 @@ forked i = i { progArgs = "forked" : progArgs i }
 -- know, as ge does.
 unheld :: Invocation -> Invocation
 unheld i = i { progArgs = "unheld" : progArgs i }
+
+-- Ctrl-c is noticed at once after the program was stopped and the shell read
+-- what was typed meanwhile.
+stoppedTests :: Invocation -> Test
+stoppedTests i = "ctrl-c after the program was stopped" ~:
+    [ "lines read on the main thread" ~: interrupted i
+    , "lines read on another thread" ~: interrupted (forked i)
+    ]
+  where
+    interrupted i' = do
+        actual <- runStoppedInPty (pause i') (prog i') (progArgs i')
+            (Just (environment i')) [utf8 "\ETX"]
+        [ prompt 0
+            , end <> output 0 (utf8 "Caught interrupted") <> prompt 1 ]
+            @=? map fixOutput actual
 
 shiftReturn :: B.ByteString
 shiftReturn = utf8 "\ESC[13;2u"

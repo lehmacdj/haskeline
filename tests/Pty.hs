@@ -6,7 +6,7 @@
 -- - It expects the output to be available quickly (<0.2s)
 --   after each chunk of input.
 -- - It expects each output chunk be no more than 4096 bytes.
-module Pty (runCommandInPty) where
+module Pty (runCommandInPty, runStoppedInPty) where
 
 import System.Posix.Types
 import System.Posix.Terminal
@@ -29,8 +29,33 @@ import Control.Concurrent
 -- fork, see FORK.md: 20ms is too short for a program that runs another).
 runCommandInPty :: Int -> String -> [String] -> Maybe [(String,String)]
         -> [B.ByteString] -> IO [B.ByteString]
-runCommandInPty pause prog args env inputs = do
-    (fd,pid) <- forkCommandInPty prog args env
+runCommandInPty = runInPty (\_ _ _ -> return ())
+
+-- As runCommandInPty, but before the inputs the program is stopped, a key is
+-- typed that this process reads, as the shell reads what is typed while a
+-- program is stopped, and the program goes on (added in this fork, see
+-- FORK.md).
+runStoppedInPty :: Int -> String -> [String] -> Maybe [(String,String)]
+        -> [B.ByteString] -> IO [B.ByteString]
+runStoppedInPty = runInPty $ \fd slave pid -> do
+    signalProcess sigSTOP pid
+    _status <- getProcessStatus True True pid
+    putInput fd (B.pack [120])
+    -- for the system to wake the program's wait for input, which is what
+    -- ends that wait once the program goes on
+    threadDelay 100000
+    _key <- allocaBytes 1 $ \buf -> fdReadBuf slave buf 1
+    signalProcess sigCONT pid
+    -- for the program to notice, if it does
+    threadDelay 100000
+
+-- The first argument is what to do before the inputs, with the two ends of the
+-- pseudoterminal and the process.
+runInPty :: (Fd -> Fd -> ProcessID -> IO ())
+        -> Int -> String -> [String] -> Maybe [(String,String)]
+        -> [B.ByteString] -> IO [B.ByteString]
+runInPty beforeInputs pause prog args env inputs = do
+    (fd,slave,pid) <- forkCommandInPty prog args env
     -- Block until the initial output from the program.
     -- After that, only use non-blocking reads.  Otherwise,
     -- we would hang the program in cases where the program has no output
@@ -38,9 +63,11 @@ runCommandInPty pause prog args env inputs = do
     firstOutput <- readOutput pause fd
     setFdOption fd NonBlockingRead True
     restOfFirstOutput <- getOutput pause fd
+    beforeInputs fd slave pid
     outputs <- mapM (inputOutput pause fd) inputs
     signalProcess killProcess pid
     _status <- getProcessStatus True False pid
+    closeFd slave
     closeFd fd
     return ((firstOutput `B.append` restOfFirstOutput) : outputs)
 
@@ -93,16 +120,16 @@ fdReadNonBlocking fd buf n = do
 foreign import ccall "read" c_read :: Fd -> Ptr CChar -> CSize -> IO CSsize
 
 
--- returns the master Fd, and the pid for the subprocess.
+-- returns the master and slave Fds, and the pid for the subprocess.
 forkCommandInPty :: String -> [String] -> Maybe [(String,String)]
-                    -> IO (Fd,ProcessID)
+                    -> IO (Fd,Fd,ProcessID)
 forkCommandInPty prog args env = do
     (master,slave) <- openPseudoTerminal
     pid <- forkProcess $ do
                     closeFd master
                     loginTTY slave
                     executeFile prog False args env
-    return (master,pid)
+    return (master,slave,pid)
 
 
 loginTTY :: Fd -> IO ()

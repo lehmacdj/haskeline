@@ -157,6 +157,10 @@ the ormolu fix tool off.
   (`\\` and `\n`). A file without that line is read as before, one entry
   per line. Upstream haskeline reads an escaped file with the escapes in
   its entries. `History.hs`.
+- Ctrl-c works after ctrl-z and `fg`. Reading a key ended its wait when the
+  shell read what was typed while the program was stopped, and then read in a
+  call that no exception reaches until the next key. It now looks again
+  whether there is input. `Backend/Posix.hsc` (`awaitInput`).
 
 ## Tests
 

@@ -349,6 +349,7 @@ signalForeground fd sig = do
 -- FORK.md).
 getBlockOfChars :: Handle -> IO String
 getBlockOfChars h = do
+    awaitInput h
     c <- hGetChar h
     loop [c]
   where
@@ -363,6 +364,19 @@ getBlockOfChars h = do
             else do
                     c <- hGetChar h
                     loop (c:cs)
+
+-- | Wait until there is input to read. 'hGetChar' waits by itself, but once
+-- its wait ends it reads without looking again, in a call where no exception
+-- (an interrupt) reaches the thread until something is typed. The wait also
+-- ends when another program has read the input, as the shell reads what is
+-- typed while the program is stopped, @fg@ say (this fork, see FORK.md).
+awaitInput :: Handle -> IO ()
+awaitInput h = do
+    fd <- unsafeHandleToFD h
+    let loop = do
+            isReady <- hReady h
+            unless isReady $ threadWaitRead (Fd fd) >> loop
+    loop
 
 -- | How long to wait for the rest of a control sequence, in milliseconds.
 partialCsiWaitMs :: Int

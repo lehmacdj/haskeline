@@ -18,7 +18,6 @@ import Control.Monad.Catch
     )
 import Data.Word
 import Control.Exception (fromException, AsyncException(..))
-import Data.Typeable
 import System.IO
 import Control.Monad(liftM,when,guard)
 import System.IO.Error (isEOFError)
@@ -102,7 +101,7 @@ mapEvalTerm eval liftE (EvalTerm eval' liftE')
     = EvalTerm (eval . eval') (liftE' . liftE)
 
 data Interrupt = Interrupt
-                deriving (Show,Typeable,Eq)
+                deriving (Show,Eq)
 
 instance Exception Interrupt where
 
